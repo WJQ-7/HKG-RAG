@@ -1820,8 +1820,9 @@ public class PromptConfig {
             
             
             # Input
-            Question to Evaluate: %s
-            Answer to Evaluate: %s
+            Question to be evaluated: %s
+            Answer to be evaluated: %s
+            Reference answer: %s
             
             Evaluate the answer using the  criteria listed above and provide detailed explanations for each criterion with reference to the text.\s
             Output your evaluation in the following JSON format:
