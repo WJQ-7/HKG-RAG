@@ -9,7 +9,7 @@
 \usepackage{graphicx}
 \usepackage[hidelinks]{hyperref}
 \usepackage{placeins}
-
+\usepackage{xcolor}
 % Chinese
 \usepackage{xeCJK}
 \setCJKmainfont{FandolSong-Regular}
@@ -123,9 +123,9 @@ However, naive RAG mainly relies on flat text-chunk similarity retrieval and the
 To address the retrieval limitations of naive RAG, existing studies have explored improvements from two main perspectives: retrieval methods and knowledge organization. In terms of retrieval, traditional sparse retrieval methods such as BM25 rely on term matching \citep{robertson2009bm25}, while subsequent studies have developed dense semantic retrieval methods such as DPR \citep{karpukhin2020dpr} to improve semantic matching between queries and text passages. In terms of knowledge organization, researchers have begun to explore more structured and hierarchical representations of source documents. For example, TreeRAG \citep{tao2025treerag} constructs a hierarchical knowledge structure through tree-based chunking and employs bidirectional traversal retrieval to access information at different levels. However, such hierarchical text-organization methods still primarily organize knowledge around textual content and its hierarchical structure, without explicitly modeling entities and their relations. As a result, they may remain limited when handling queries that require reasoning over complex relational dependencies and multi-hop connections. This limitation has motivated increasing research interest in knowledge-graph-based RAG.
 \subsection{Knowledge Graph Based RAG}
 \label{subsec:graph-rag}
-Knowledge-graph-based RAG explicitly models entities and their relations to organize external knowledge into structured graphs, while exploiting relational information during retrieval to provide large language models with more comprehensive contextual support, thereby enhancing their capabilities for complex question answering and multi-hop reasoning \citep{peng2025graphrag}. GraphRAG \citep{edge2024graphrag} targets the limitations of naive RAG in handling global and abstract queries. It employs large language models to extract entities and relations from source documents to construct a knowledge graph, applies the Leiden algorithm to organize the graph into hierarchical communities, and generates summaries for individual communities. During global retrieval, GraphRAG generates partial responses based on multiple community summaries and subsequently aggregates them to support corpus-level understanding and question answering. LightRAG \citep{guo2025lightrag} introduces a dual-level retrieval framework to balance local and global information, retrieving knowledge at both levels to support question answering. However, its dual-level mechanism is mainly reflected in the retrieval strategy, while the underlying knowledge graph remains primarily composed of entities and relations. HiRAG \citep{huang2025hirag} further constructs a hierarchical knowledge graph by semantically clustering lower-level entities and generating higher-level summary entities, allowing different levels to represent knowledge at different granularities while enhancing the connectivity among semantically related entities through cross-level associations. LeanRAG \citep{zhang2026leanrag} further establishes explicit relations among aggregation-level summary nodes to alleviate the “semantic island” problem caused by isolated high-level summaries, and adopts a bottom-up retrieval strategy to enable knowledge expansion across hierarchical levels while reducing retrieval redundancy.
+Knowledge-graph-based RAG explicitly models entities and their relations to organize external knowledge into structured graphs, while exploiting relational information during retrieval to provide large language models with more comprehensive contextual support, thereby enhancing their capabilities for complex question answering and multi-hop reasoning \citep{peng2025graphrag}.\textcolor{red}{HetGCoT \citep{jia2025hetgcot} constructs a heterogeneous knowledge graph from structured academic data and employs adaptive metapath selection to integrate graph structural information into chain-of-thought reasoning. In contrast, other studies focus on constructing knowledge graphs directly from unstructured textual corpora.} GraphRAG \citep{edge2024graphrag} targets the limitations of naive RAG in handling global and abstract queries. It employs large language models to extract entities and relations from source documents to construct a knowledge graph, applies the Leiden algorithm to organize the graph into hierarchical communities, and generates summaries for individual communities. During global retrieval, GraphRAG generates partial responses based on multiple community summaries and subsequently aggregates them to support corpus-level understanding and question answering. LightRAG \citep{guo2025lightrag} introduces a dual-level retrieval framework to balance local and global information, retrieving knowledge at both levels to support question answering. However, its dual-level mechanism is mainly reflected in the retrieval strategy, while the underlying knowledge graph remains primarily composed of entities and relations. HiRAG \citep{huang2025hirag} further constructs a hierarchical knowledge graph by semantically clustering lower-level entities and generating higher-level summary entities, allowing different levels to represent knowledge at different granularities while enhancing the connectivity among semantically related entities through cross-level associations. LeanRAG \citep{zhang2026leanrag} further establishes explicit relations among aggregation-level summary nodes to alleviate the “semantic island” problem caused by isolated high-level summaries, and adopts a bottom-up retrieval strategy to enable knowledge expansion across hierarchical levels while reducing retrieval redundancy.
 
-Overall, existing knowledge-graph-based RAG methods mainly improve knowledge organization through community detection, hierarchical clustering, and graph expansion, gradually evolving from entity--relation representations toward multi-level structures. However, they differ in hierarchy construction, node types, and retrieval mechanisms. As summarized in Table 1, most existing methods focus on graph organization while relying on relatively fixed retrieval strategies, with limited ability to adaptively select appropriate knowledge levels and retrieval methods for different query types.
+Overall, existing knowledge-graph-based RAG methods \textcolor{red}{that construct knowledge graphs from unstructured textual corpora} mainly improve knowledge organization through community detection, hierarchical clustering, and graph expansion, gradually evolving from entity--relation representations toward multi-level structures. However, they differ in hierarchy construction, node types, and retrieval mechanisms. As summarized in Table 1, \textcolor{red}{most of the compared methods} focus on graph organization while relying on relatively fixed retrieval strategies, with limited ability to adaptively select appropriate knowledge levels and retrieval methods for different query types.
 \input{tables/table1}
 
 \subsection{Multi-Agent Based RAG}
@@ -134,7 +134,7 @@ As large language models (LLMs) continue to improve their capabilities in planni
 
 According to the number of agents involved in collaboration, Agentic RAG can be categorized into single-agent and multi-agent architectures. In single-agent architectures, a single agent typically performs retrieval decision-making and information integration. For example, Search-o1 \citep{li2025searcho1} autonomously identifies knowledge gaps during reasoning and dynamically retrieves external knowledge to support subsequent reasoning. For more complex tasks, multi-agent systems \citep{guo2024multiagents,wu2024autogen} employ role specialization, information exchange, and collaborative decision-making to jointly accomplish complex tasks.
 
-More recently, multi-agent mechanisms have been increasingly incorporated into RAG. MAIN-RAG \cite{chang2025mainrag} employs multiple agents to collaboratively filter retrieved documents, while DRAG \citep{hu2025drag} uses multi-agent debate to improve the reliability of generated responses. Graph Counselor \citep{gao2025graphcounselor} further employs multiple agents to dynamically select graph operations and integrates reflection mechanisms to enhance graph-based reasoning. While these methods mainly focus on retrieval filtering, answer reliability, or graph reasoning, the proposed HKG-RAG further considers the alignment between query granularity and knowledge granularity. It integrates multi-agent collaboration with a hierarchical knowledge graph and dynamically adjusts retrieval strategies through feedback from answer evaluation.
+More recently, multi-agent mechanisms have been increasingly incorporated into RAG. MAIN-RAG \cite{chang2025mainrag} employs multiple agents to collaboratively filter retrieved documents, while DRAG \citep{hu2025drag} uses multi-agent debate to improve the reliability of generated responses. Graph Counselor \citep{gao2025graphcounselor} further employs multiple agents to dynamically select graph operations \textcolor{red}{over existing knowledge graphs} and integrates \textcolor{red}{multi-perspective self-reflection mechanisms} to enhance graph-based reasoning. \textcolor{red}{Unlike Graph Counselor, which focuses on adaptive exploration of existing knowledge graphs, HKG-RAG constructs a hierarchical knowledge graph from unstructured textual corpora and employs multi-agent collaboration to adaptively select retrieval strategies across different knowledge granularities.} \textcolor{red}{HiGraAgent \citep{luu2026higraagent} constructs a two-layer hierarchical knowledge graph centered on entity alignment and entity-passage associations, employs a hybrid retriever that combines graph structural relevance with semantic similarity, and introduces a dual-agent mechanism to dynamically adjust question decomposition and reasoning paths. However, HKG-RAG constructs a three-layer hierarchical knowledge graph through document-level knowledge representation and topic-level semantic aggregation, provides multiple retrieval tools associated with different knowledge granularities, and dynamically adjusts tool selection and retrieval parameters according to query-specific information needs and feedback from answer evaluation.}\textcolor{red}{Overall, the distinguishing feature of HKG-RAG lies in the alignment between query granularity and knowledge granularity, achieved through the integration of hierarchical knowledge organization and adaptive retrieval decision-making.}
 
 
 % ==================================================
@@ -353,7 +353,30 @@ To evaluate the quality of the generated answers from multiple perspectives, we 
     \item \textbf{Overall:} provides a single comprehensive quality score for the overall performance of the answer, jointly considering comprehensiveness, empowerment, diversity, and any other relevant factors.
 \end{itemize}
 
-We employ a large-scale language model as the evaluator and score the outputs of all methods on a 10-point scale according to the definitions of the above metrics. Specifically, we use DeepSeek-V4-Pro \citep{deepseek2026v4} as the evaluation model and provide it with a unified evaluation prompt to ensure scoring consistency. Each query--answer pair is evaluated five times, after which the mean and standard deviation of the scores are calculated.
+We employ a large-scale language model as the evaluator and score the outputs of all methods on a 10-point scale according to the definitions of the above metrics. Specifically, we use DeepSeek-V4-Pro \citep{deepseek2026v4} as the evaluation model and provide it with a unified evaluation prompt to ensure scoring consistency.
+{\color{red}
+The evaluation prompt specifies the scoring criteria for each metric and takes the question, the generated answer, and the reference answer as inputs.
+}
+Each query--answer pair is evaluated five times, after which the mean and standard deviation of the scores are calculated.
+{\color{red}
+The complete evaluation prompt is provided in Appendix~\ref{app:evaluation-prompt}.
+}
+
+% Statistical Significance Analysis
+{\color{red}
+\textbf{Statistical Significance Analysis.}
+To assess the statistical reliability of the reported performance gains, we compute question-level paired confidence intervals between HKG-RAG and each baseline method. For each evaluation metric, we first average the scores over five repeated judging runs for each question and calculate the paired score difference as:
+\begin{equation}
+    d_i = \bar{s}_{\text{HKG},i} - \bar{s}_{b,i},
+\end{equation}
+where $\bar{s}_{\text{HKG},i}$ and $\bar{s}_{b,i}$ denote the mean scores of HKG-RAG and baseline method $b$ on the $i$-th question, respectively.
+
+The 95\% paired confidence interval is then calculated as:
+\begin{equation}
+    CI_{95\%} = \bar{d} \pm t_{0.975,n-1}\frac{s_d}{\sqrt{n}},
+\end{equation}
+where $\bar{d}$ and $s_d$ denote the mean and sample standard deviation of the paired score differences, respectively, $n$ is the number of questions, and $t_{0.975,n-1}$ is the 97.5th percentile of the Student's $t$-distribution with $n-1$ degrees of freedom. We further assess the robustness of the estimated confidence intervals using 20,000 question-level paired bootstrap resamples.
+}
 
 \subsection{Experimental Results}
 \label{subsec:experimental-results}
@@ -363,9 +386,14 @@ We employ a large-scale language model as the evaluator and score the outputs of
 \noindent\textbf{Overall Performance on the UltraDomain Benchmark (RQ1).}
 
 To evaluate the generalization performance of HKG-RAG across different specialized domains, we conduct comparative experiments against the baseline methods on multiple domains of the UltraDomain benchmark. Since the original texts in this benchmark typically contain long contexts, each long text is treated as an individual document, based on which topic clustering and hierarchical knowledge graph construction are performed to adapt the knowledge organization of HKG-RAG to the structure of the public benchmark. The overall experimental results of all methods on UltraDomain are presented in Table~\ref{tab:ultradomain-results}.
+\input{tables/ultradomain-results}
 
 The experimental results demonstrate that HKG-RAG achieves stable and strong performance across different specialized domains. Among the 16 evaluation results on the Agriculture, Legal, CS, and Mix datasets, HKG-RAG achieves the best performance on 15 metrics and obtains the highest Overall score on all four datasets, demonstrating strong cross-domain generalization ability. The only exception is the Diversity metric on the Legal dataset, where HKG-RAG slightly underperforms GraphRAG. This difference may be attributed to GraphRAG’s community-level information aggregation strategy. Since community summaries integrate information from multiple entities and their associated contexts, they can provide broader information coverage and thus achieve advantages in terms of information diversity. Nevertheless, HKG-RAG maintains superior overall performance, indicating that it achieves a better balance among comprehensiveness, empowerment, and diversity.
-\input{tables/ultradomain-results}
+
+{\color{red}
+To further assess the statistical reliability of the observed performance gains, Table~\ref{tab:paired-ci} presents the mean paired score differences between HKG-RAG and each baseline method, together with their corresponding 95\% paired confidence intervals. The results show that HKG-RAG achieves statistically significant improvements in 15 out of 16 comparisons on the Overall metric. However, although HKG-RAG achieves a higher mean score than LightRAG on the CS dataset, the difference does not reach statistical significance. Overall, these results provide further statistical evidence supporting the performance advantages of HKG-RAG across different domains.
+}
+\input{tables/paired-ci}
 \FloatBarrier
 
 % RQ2: Performance on the Bistu Private-Domain Dataset
@@ -473,6 +501,26 @@ The RetrievalDecision agent employs two prompt templates corresponding to retrie
 \subsection{AnswerEvaluation Agent Prompt}
 The prompt template for the AnswerEvaluation agent is shown in Table~\ref{tab:answer-evaluation-prompt}. It is used to determine whether the current answer sufficiently addresses the user query and, when the evaluation fails, to diagnose the cause of failure and generate corresponding adjustment suggestions and an executable strategy for the next retrieval round.
 \input{tables/AnswerEvaluation_Agent}
+
+\input{tables/RetrievalDecision_Agent_Retrieval}
+\input{tables/RetrievalDecision_Agent_InitAnswer}
+
+\subsection{AnswerEvaluation Agent Prompt}
+The prompt template for the AnswerEvaluation agent is shown in Table~\ref{tab:answer-evaluation-prompt}. It is used to determine whether the current answer sufficiently addresses the user query and, when the evaluation fails, to diagnose the cause of failure and generate corresponding adjustment suggestions and an executable strategy for the next retrieval round.
+\input{tables/AnswerEvaluation_Agent}
+
+% External Evaluation Prompt
+{\color{red}
+\subsection{External Evaluation Prompt}
+\label{app:evaluation-prompt}
+
+The prompt used by the external evaluation model is presented in Table~\ref{tab:external-evaluation-prompt}. It specifies the evaluation criteria and scoring instructions for comprehensiveness, empowerment, diversity, and overall answer quality, taking the question, the generated answer, and the reference answer as inputs.
+
+\input{tables/External_Evaluation_Prompt}
+}
+
+
+
 \section{Case Study of HKG-RAG}
 \label{app:case-study}
 
