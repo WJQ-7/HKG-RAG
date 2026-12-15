@@ -227,9 +227,6 @@ public class Neo4jService {
      *
      * @param entityIds 实体ID列表
      * @param limit     最大返回条数
-     * <p>匹配使用无向模式 {@code (n)-[r]-(neighbor)}：图谱关系不携带方向语义，
-     * 关系描述本身已包含完整主客体。返回的 {@code sourceName} 表示本次查询的锚点实体，
-     * {@code targetName} 表示关联的另一端实体，二者不构成指向关系，调用方不应加箭头渲染。</p>
      *
      * @return 三元组列表（去重，内容实体优先）
      */
