@@ -227,14 +227,12 @@ public class Neo4jService {
      *
      * @param entityIds 实体ID列表
      * @param limit     最大返回条数
-     *
      * @return 三元组列表（去重，内容实体优先）
      */
     public List<Map<String, Object>> findTriplesByEntityIds(List<String> entityIds, int limit) {
         if (entityIds == null || entityIds.isEmpty()) {
             return new ArrayList<>();
         }
-        // 无向匹配：关系无方向语义，锚点既可能是写入时的起点也可能是终点
         String cypher = """
                 MATCH (n)-[r]-(neighbor)
                 WHERE n.entityId IN $ids
@@ -247,7 +245,6 @@ public class Neo4jService {
                      labels(neighbor) AS targetLabels,
                      CASE WHEN '内容实体' IN labels(neighbor) THEN 1 ELSE 0 END AS isContentEntity,
                      size([(neighbor)-[]-() | 1]) AS neighborDegree
-                // 按 (sourceId, relationType, targetId) 分组去重，取最大出度
                 RETURN sourceName, sourceLabels, sourceId,
                        relationType,
                        targetName, targetLabels, targetId,
