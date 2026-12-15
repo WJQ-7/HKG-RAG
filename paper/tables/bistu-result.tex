@@ -1,45 +1,49 @@
 \begin{table}[!htbp]
 \centering
+\color{red}
 \renewcommand{\arraystretch}{1.15}
-
 \resizebox{\linewidth}{!}{
 \begin{tabular}{lccccc}
 \toprule
 Metric & NaiveRAG & GraphRAG & LightRAG & LeanRAG & HKG-RAG \\
 \midrule
 
-Comprehensiveness
-& 6.54$\pm$0.05
-& 4.15$\pm$0.07
-& 6.13$\pm$0.03
-& 4.60$\pm$0.05
-& \textbf{7.04$\pm$0.03} \\
+\multicolumn{6}{c}{\textit{Single-Document Detail}} \\
+Comprehensiveness & 9.59$\pm$0.04 & 8.75$\pm$0.13 & 9.00$\pm$0.02 & 3.28$\pm$0.04 & \textbf{9.78$\pm$0.05} \\
+Empowerment       & 8.84$\pm$0.06 & 7.98$\pm$0.08 & 8.34$\pm$0.04 & 3.61$\pm$0.07 & \textbf{9.15$\pm$0.03} \\
+Diversity         & 6.21$\pm$0.06 & \textbf{7.51$\pm$0.17} & 6.50$\pm$0.09 & 3.92$\pm$0.11 & 7.15$\pm$0.09 \\
+Overall           & 8.14$\pm$0.06 & 8.00$\pm$0.14 & 7.94$\pm$0.03 & 3.36$\pm$0.06 & \textbf{8.63$\pm$0.03} \\
 
-Empowerment
-& 5.60$\pm$0.08
-& 3.82$\pm$0.05
-& 5.94$\pm$0.11
-& 5.46$\pm$0.06
-& \textbf{6.87$\pm$0.05} \\
+\midrule
+\multicolumn{6}{c}{\textit{Single-Document Multi-Hop}} \\
+Comprehensiveness & 9.36$\pm$0.06 & 8.79$\pm$0.06 & 9.42$\pm$0.03 & 3.28$\pm$0.03 & \textbf{9.81$\pm$0.03} \\
+Empowerment       & 9.06$\pm$0.07 & 8.22$\pm$0.08 & 9.12$\pm$0.03 & 3.63$\pm$0.08 & \textbf{9.39$\pm$0.08} \\
+Diversity         & 7.19$\pm$0.17 & 7.54$\pm$0.04 & 7.63$\pm$0.18 & 3.97$\pm$0.16 & \textbf{7.78$\pm$0.13} \\
+Overall           & 8.51$\pm$0.10 & 8.08$\pm$0.05 & 8.65$\pm$0.07 & 3.40$\pm$0.11 & \textbf{8.92$\pm$0.06} \\
 
-Diversity
-& 3.10$\pm$0.10
-& 3.99$\pm$0.02
-& 3.81$\pm$0.10
-& 4.06$\pm$0.07
-& \textbf{6.48$\pm$0.04} \\
+\midrule
+\multicolumn{6}{c}{\textit{Cross-Document Multi-Hop}} \\
+Comprehensiveness & 7.75$\pm$0.08 & 7.07$\pm$0.05 & 8.35$\pm$0.10 & 2.57$\pm$0.04 & \textbf{8.78$\pm$0.10} \\
+Empowerment       & 7.37$\pm$0.06 & 6.70$\pm$0.03 & 7.87$\pm$0.04 & 2.86$\pm$0.03 & \textbf{8.34$\pm$0.07} \\
+Diversity         & 6.12$\pm$0.13 & 6.56$\pm$0.06 & 6.83$\pm$0.14 & 3.36$\pm$0.05 & \textbf{7.26$\pm$0.07} \\
+Overall           & 7.06$\pm$0.05 & 6.63$\pm$0.05 & 7.58$\pm$0.08 & 2.69$\pm$0.08 & \textbf{8.10$\pm$0.07} \\
 
-Overall
-& 5.25$\pm$0.08
-& 3.90$\pm$0.07
-& 5.39$\pm$0.06
-& 4.65$\pm$0.09
-& \textbf{6.74$\pm$0.03} \\
+\midrule
+\multicolumn{6}{c}{\textit{Global-Abstract}} \\
+Comprehensiveness & 3.18$\pm$0.07 & 3.97$\pm$0.04 & 4.26$\pm$0.12 & 2.76$\pm$0.08 & \textbf{4.50$\pm$0.08} \\
+Empowerment       & 3.48$\pm$0.08 & 4.43$\pm$0.06 & 4.59$\pm$0.13 & 3.27$\pm$0.06 & \textbf{4.99$\pm$0.05} \\
+Diversity         & 3.65$\pm$0.10 & \textbf{5.91$\pm$0.12} & 5.45$\pm$0.04 & 4.17$\pm$0.06 & 5.80$\pm$0.11 \\
+Overall           & 3.38$\pm$0.08 & 4.51$\pm$0.03 & 4.62$\pm$0.09 & 3.16$\pm$0.06 & \textbf{4.92$\pm$0.03} \\
 
+\midrule
+\multicolumn{6}{c}{\textit{All Types (200 QA Pairs)}} \\
+Comprehensiveness & 7.47$\pm$0.03 & 7.15$\pm$0.05 & 7.76$\pm$0.05 & 2.97$\pm$0.03 & \textbf{8.22$\pm$0.03} \\
+Empowerment       & 7.19$\pm$0.05 & 6.83$\pm$0.04 & 7.48$\pm$0.04 & 3.34$\pm$0.03 & \textbf{7.97$\pm$0.02} \\
+Diversity         & 5.79$\pm$0.06 & 6.88$\pm$0.06 & 6.60$\pm$0.06 & 3.86$\pm$0.06 & \textbf{7.00$\pm$0.06} \\
+Overall           & 6.77$\pm$0.04 & 6.80$\pm$0.04 & 7.20$\pm$0.03 & 3.15$\pm$0.04 & \textbf{7.64$\pm$0.04} \\
 \bottomrule
 \end{tabular}
 }
-
 \caption{Results on the BISTU-OfficeQA dataset.}
 \label{tab:bistu-results}
 \end{table}

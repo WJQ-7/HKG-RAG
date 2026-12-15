@@ -85,7 +85,7 @@ public class UltraDomainDataset {
 
         String inputPath = "src/main/resources/data/datasets/UltraDomain/" + domain + ".jsonl";
         String chunkOutputPath = domainDir + "chunk.jsonl";
-        String qaOutputPath = domainDir + "qa.jsonl";
+        String qaOutputPath = domainDir + "Agri_QA.jsonl";
 
         log.info("========== 开始处理 UltraDomain/{} 数据集 ==========", domain);
         log.info("配置: maxChunkSize={}, overlapChunkSize={}", maxChunkSize, overlapChunkSize);

@@ -29,7 +29,7 @@ public class AssessService {
             @Schema(description = "内容全面性评估")
             EvaluationItem contentComprehensiveness,
 
-            @Schema(description = "答案正确性评估")
+            @Schema(description = "指导性/实用性评估")
             EvaluationItem empowerment,
 
             @Schema(description = "多样性评估")

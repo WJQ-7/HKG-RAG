@@ -42,9 +42,9 @@ public class DocPreprocess {
     @Order(2)
     public void fileChunk() {
         // 输入目录
-        String inputPath = "src/main/resources/data/test.json";
+        String inputPath = "src/main/resources/data/datasets/BISTU-OfficeQA/parser-python.json";
         // 输出目录
-        String outputPath = "src/main/resources/data/chunk.json";
+        String outputPath = "src/main/resources/data/datasets/BISTU-OfficeQA/chunk.json";
         fileChunkService.FileChunk(inputPath, outputPath);
     }
 }

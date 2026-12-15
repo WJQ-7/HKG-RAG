@@ -1,11 +1,11 @@
 package com.bistu.hkgrag.llm.agent;
 
 
+import com.bistu.hkgrag.llm.config.BoundedToolCallingManager;
 import com.bistu.hkgrag.config.PromptConfig;
 import com.bistu.hkgrag.dao.milvus.model.DoFile;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.slf4j.Logger;
@@ -27,7 +27,6 @@ import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 检索决策智能体
@@ -40,6 +39,7 @@ public class RetrievalAgent {
     private final ToolCallAdvisor toolCallAdvisor;
 
     private final ToolCallingManager toolCallingManager;
+    private final BoundedToolCallingManager boundedToolCallingManager;
     private final MessageChatMemoryAdvisor chatMemoryAdvisor;
     private ChatMemory chatMemory;
     private final ObjectMapper mapper = new ObjectMapper();
@@ -74,6 +74,7 @@ public class RetrievalAgent {
             @Autowired RetrievalTools retrievalTools,
             @Autowired ToolCallAdvisor toolCallAdvisor,
             @Autowired ToolCallingManager toolCallingManager,
+            @Autowired BoundedToolCallingManager boundedToolCallingManager,
             @Autowired MessageChatMemoryAdvisor chatMemoryAdvisor,
             @Autowired ChatMemory chatMemory,
             @Autowired EvidenceStore evidenceStore,
@@ -85,6 +86,7 @@ public class RetrievalAgent {
         this.retrievalTools = retrievalTools;
         this.toolCallAdvisor = toolCallAdvisor;
         this.toolCallingManager = toolCallingManager;
+        this.boundedToolCallingManager = boundedToolCallingManager;
         this.chatMemoryAdvisor = chatMemoryAdvisor;
         this.chatMemory = chatMemory;
         this.evidenceStore = evidenceStore;
@@ -142,11 +144,12 @@ public class RetrievalAgent {
         );
         String systemPrompt = promptConfig.systemCOT();
 
+        boundedToolCallingManager.reset();
         try {
             chatClient.prompt()
                     .system(systemPrompt)
                     .user(retrievalUserPrompt)
-                    .tools(retrievalTools)
+                    .toolCallbacks(retrievalTools.callbacksFor(plan.queryType()))
                     .advisors(advisorSpec -> advisorSpec.param(
                             ChatMemory.CONVERSATION_ID,
                             conversationId
@@ -156,6 +159,8 @@ public class RetrievalAgent {
                     .chatResponse();
         } catch (Exception e) {
             log.warn("工具调用阶段异常: {}。将使用已收集的证据继续生成答案。", e.getMessage());
+        } finally {
+            boundedToolCallingManager.clear();
         }
 
         // 获取工具调用记录（从局部记忆中提取）
@@ -207,6 +212,7 @@ public class RetrievalAgent {
         String retrievalUserPrompt = promptConfig.autonomousRetrievalPrompt().formatted(question);
         String systemPrompt = promptConfig.systemCOT();
 
+        boundedToolCallingManager.reset();
         try {
             chatClient.prompt()
                     .system(systemPrompt)
@@ -221,6 +227,8 @@ public class RetrievalAgent {
                     .chatResponse();
         } catch (Exception e) {
             log.warn("工具调用阶段异常: {}。将使用已收集的证据继续生成答案。", e.getMessage());
+        } finally {
+            boundedToolCallingManager.clear();
         }
 
         // 获取工具调用记录（从局部记忆中提取）
@@ -289,7 +297,7 @@ public class RetrievalAgent {
                     }
 
                     // 尝试解析并收集所有 DoFile，按 (fileId + chunkId) 去重
-                    List<DoFile> files = extractDoFilesFromEvidence(fullData);
+                    List<DoFile> files = EvidencePacker.parseFiles(fullData);
                     if (files != null && !files.isEmpty()) {
                         for (DoFile f : files) {
                             String key = (f.getFileId() != null ? f.getFileId() : "")
@@ -309,22 +317,10 @@ public class RetrievalAgent {
 
         StringBuilder contentBuilder = new StringBuilder();
         if (!allFilesMap.isEmpty()) {
-            int idx = 1;
-            for (DoFile doFile : allFilesMap.values()) {
-                String docEntry = "相关文档" + idx + "：\n"
-                        + "文档名：" + doFile.getFileName() + "\n"
-                        + "文档内容：" + doFile.getContent() + "\n\n";
-                if (contentBuilder.length() + docEntry.length() > MAX_RETRIEVED_CHARS) {
-//                    log.warn("检索内容达到上限{}chars（已拼{}篇文档），截断剩余{}篇防止超出32768 token上下文",
-//                            MAX_RETRIEVED_CHARS, idx - 1, allFilesMap.size() - idx + 1);
-                    contentBuilder.append("\n...[检索内容达到上下文限制，")
-                            .append(allFilesMap.size() - idx + 1)
-                            .append("篇文档已截断]...\n");
-                    break;
-                }
-                contentBuilder.append(docEntry);
-                idx++;
-            }
+            EvidencePacker.Packed packed = EvidencePacker.packFiles(
+                    new ArrayList<>(allFilesMap.values()), MAX_RETRIEVED_CHARS);
+            log.info("答案生成阶段装填结果：{}", packed.countLine());
+            contentBuilder.append(packed.text()).append('\n');
         }
         if (hasNonFileContent && contentBuilder.length() < MAX_RETRIEVED_CHARS) {
             int remaining = MAX_RETRIEVED_CHARS - contentBuilder.length();
@@ -357,42 +353,6 @@ public class RetrievalAgent {
         }
 
         return "No relevant documents found.";
-    }
-
-    /**
-     * 从 EvidenceStore 中的 JSON 数据提取 DoFile 列表。
-     * 支持 searchFileByQuery（List<DoFile>）和 searchFileByTopic（Map{"clusters":..., "files":...}）两种格式。
-     *
-     * @return DoFile 列表，解析失败或非文档类型返回 null
-     */
-    private List<DoFile> extractDoFilesFromEvidence(String fullData) {
-        // 尝试按 List<DoFile> 解析（searchFileByQuery / searchEntityByName 等）
-        try {
-            List<DoFile> fileList = mapper.readValue(fullData, new TypeReference<List<DoFile>>() {});
-            if (fileList != null && !fileList.isEmpty()) {
-                return fileList;
-            }
-        } catch (Exception e) {
-            // 不是 List 格式，尝试下一种
-        }
-
-        // 尝试按 Map{"clusters":..., "files":...} 解析（searchFileByTopic）
-        try {
-            Map<String, Object> combinedResult = mapper.readValue(
-                    fullData, new TypeReference<Map<String, Object>>() {});
-            if (combinedResult != null && combinedResult.containsKey("files")) {
-                Object filesObj = combinedResult.get("files");
-                String filesJson = mapper.writeValueAsString(filesObj);
-                List<DoFile> fileList = mapper.readValue(filesJson, new TypeReference<List<DoFile>>() {});
-                if (fileList != null && !fileList.isEmpty()) {
-                    return fileList;
-                }
-            }
-        } catch (Exception e) {
-            // 也不匹配
-        }
-
-        return null;
     }
 
     /**

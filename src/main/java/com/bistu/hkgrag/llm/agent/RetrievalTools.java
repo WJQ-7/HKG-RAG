@@ -14,6 +14,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.ai.support.ToolCallbacks;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -23,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 @Component
 public class RetrievalTools {
@@ -43,6 +46,17 @@ public class RetrievalTools {
      * 超过此长度会截断，完整内容仅保存在 EvidenceStore 中。
      */
     private static final int MAX_CONTENT_TO_LLM = 8000;
+
+    // ==================== 工具名常量（白名单与提示词共用同一份定义） ====================
+    public static final String TOOL_SEARCH_ENTITY_BY_NAME = "searchEntityByName";
+    public static final String TOOL_SEARCH_FILE_BY_QUERY = "searchFileByQuery";
+    public static final String TOOL_SEARCH_FILE_BY_TOPIC = "searchFileByTopic";
+    public static final String TOOL_GET_ENTITY_TRIPLES = "getEntityTriples";
+
+    /**
+     * 本 Bean 四个检索工具的完整回调集合，首次使用时解析一次后复用。
+     */
+    private volatile List<ToolCallback> allToolCallbacks;
 
     public RetrievalTools(@Autowired Neo4jService neo4jService,
                           @Autowired ClusterService clusterService,
@@ -73,17 +87,59 @@ public class RetrievalTools {
 
     /**
      * 截断内容，防止返回给 LLM 的内容过长撑爆 token。
-     * 完整内容已通过 evidenceId 保存在 EvidenceStore 中。
+     * 在句子边界处截断（而非字符硬切），完整内容已通过 evidenceId 保存在 EvidenceStore 中。
      */
     private String truncate(String content) {
-        if (content == null) {
-            return "";
+        return EvidencePacker.truncateAtBoundary(content, MAX_CONTENT_TO_LLM,
+                "内容过长已截断，完整内容可通过 evidenceId 从 EvidenceStore 获取");
+    }
+
+    // ==================== 0. 工具白名单（按问题类型硬约束可调用工具） ====================
+
+    /**
+     * 全部检索工具的回调集合
+     */
+    private List<ToolCallback> allToolCallbacks() {
+        List<ToolCallback> cached = allToolCallbacks;
+        if (cached == null) {
+            synchronized (this) {
+                cached = allToolCallbacks;
+                if (cached == null) {
+                    cached = List.of(ToolCallbacks.from(this));
+                    allToolCallbacks = cached;
+                }
+            }
         }
-        if (content.length() <= MAX_CONTENT_TO_LLM) {
-            return content;
+        return cached;
+    }
+
+    /**
+     * 按问题类型返回允许注册给 LLM 的工具白名单，每种问题类型最多两种工具。
+     * 未注册的工具不会出现在请求的 tools 字段里，模型既无法选择也无法编造。
+     *
+     * @param queryType 问题分析智能体判定的问题类型，为 null 时退化为全量工具
+     * @return 该类型可用的工具回调列表
+     */
+    public List<ToolCallback> callbacksFor(QuestionAnalysisAgent.QueryType queryType) {
+        if (queryType == null) {
+            log.warn("问题类型为空，退化为全量工具注册");
+            return allToolCallbacks();
         }
-        return content.substring(0, MAX_CONTENT_TO_LLM)
-                + "\n\n...[内容过长已截断，完整内容可通过 evidenceId 从 EvidenceStore 获取]";
+        Set<String> allowed = switch (queryType) {
+            case SPECIFIC_DETAIL -> Set.of(TOOL_SEARCH_FILE_BY_QUERY, TOOL_SEARCH_ENTITY_BY_NAME);
+            case GLOBAL_ABSTRACT -> Set.of(TOOL_SEARCH_FILE_BY_TOPIC, TOOL_SEARCH_FILE_BY_QUERY);
+            case MULTI_HOP -> Set.of(TOOL_GET_ENTITY_TRIPLES, TOOL_SEARCH_FILE_BY_QUERY);
+        };
+        List<ToolCallback> filtered = allToolCallbacks().stream()
+                .filter(callback -> allowed.contains(callback.getToolDefinition().name()))
+                .toList();
+        if (filtered.isEmpty()) {
+            log.error("问题类型[{}]的白名单未匹配到任何工具，退化为全量工具注册", queryType);
+            return allToolCallbacks();
+        }
+        log.info("问题类型[{}]工具白名单：{}", queryType,
+                filtered.stream().map(callback -> callback.getToolDefinition().name()).toList());
+        return filtered;
     }
 
     // ==================== 1. 具体细节问题（SPECIFIC_DETAIL）检索工具 ====================
@@ -119,25 +175,26 @@ public class RetrievalTools {
         }
         log.info("智能体选择调用[searchEntityByName]工具，待查询的实体列表为[{}]", names);
         try {
+            List<String> validNames = names.stream().filter(StringUtils::hasText).toList();
+            if (validNames.isEmpty()) {
+                log.info("实体名称列表均为空");
+                return null;
+            }
             List<Map<String, Object>> resultList = new ArrayList<>();
-            for (String name : names) {
-                if (StringUtils.hasText(name)) {
-                    List<DoEntity> vector_retrieval = entityService.hybridSearchEntityList(names, topK);
+            List<DoEntity> vector_retrieval = entityService.hybridSearchEntityList(validNames, topK);
+            if (vector_retrieval.isEmpty()) {
+                log.info("对关键词[{}]进行向量检索为空", validNames.toString());
+            }
+            //获取相关实体id
+            List<String> entityIds = vector_retrieval.stream()
+                    .map(DoEntity::getEntityId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
 
-                    if (vector_retrieval.isEmpty()) {
-                        log.info("对当前关键词[{}]进行向量检索为空", names.toString());
-                    }
-                    //获取相关实体id
-                    List<String> entityIds = vector_retrieval.stream()
-                            .map(DoEntity::getEntityId)
-                            .filter(Objects::nonNull)
-                            .toList();
-
-                    List<Map<String, Object>> entityInfo = neo4jService.findNodeByEntitiesId(entityIds);
-                    if (entityInfo != null && entityInfo.size() > 0) {
-                        resultList.addAll(entityInfo);
-                    }
-                }
+            List<Map<String, Object>> entityInfo = neo4jService.findNodeByEntitiesId(entityIds);
+            if (entityInfo != null && !entityInfo.isEmpty()) {
+                resultList.addAll(entityInfo);
             }
             if (resultList.isEmpty()) {
                 log.info("没有检索到有关[{}]的实体", names);
@@ -146,8 +203,8 @@ public class RetrievalTools {
 
             String summary = "智能体使用[searchEntityByName]工具，以[" + names + "]为查询参数，" + "检索到相关实体: " +
                     resultList.stream()
-                            .map(item -> String.valueOf(item.get("name")))
-                            .filter(StringUtils::hasText)
+                        .map(item -> String.valueOf(item.getOrDefault("name", item.getOrDefault("entityName", "未知"))))
+                        .filter(StringUtils::hasText)
                             .distinct()
                             .reduce((a, b) -> a + ", " + b)
                             .orElse("无实体");
@@ -198,8 +255,9 @@ public class RetrievalTools {
                                                       - 邮箱
                                                       不要只传属性名称。
                                                       """) String query) {
-        if (query == null || query.isEmpty()) {
-            log.error("相关查询为空");
+        if (!StringUtils.hasText(query)) {
+            log.warn("相关查询为空");
+            return null;
         }
         try {
             log.info("智能体选择[searchFileByQuery]工具，待检索的问题是[{}]",query);
@@ -207,20 +265,15 @@ public class RetrievalTools {
             if (fileList.isEmpty()) {
                 return null;
             }
-            StringBuilder retrievalInfoSb = new StringBuilder();
-            for (int i = 0; i < fileList.size(); i++) {
-                DoFile doFile = fileList.get(i);
-                retrievalInfoSb.append("相关文档").append(i + 1).append("：\n")
-                        .append("文档名：").append(doFile.getFileName()).append("\n")
-                        .append("文档内容：").append(doFile.getContent()).append("\n\n");
-            }
             String summary = "智能体使用[searchFileByQuery]工具，以[" + query + "]为查询参数，" + "检索到相关文件: " +
                     fileList.stream()
                             .map(DoFile::getFileName)
                             .distinct()
                             .reduce((a, b) -> a + ", " + b)
                             .orElse("无");
-            String content = truncate(retrievalInfoSb.toString());
+            EvidencePacker.Packed packed = EvidencePacker.packFiles(fileList, MAX_CONTENT_TO_LLM);
+            log.info("工具[searchFileByQuery]装填结果：{}", packed.countLine());
+            String content = packed.text();
             String evidenceId = evidenceStore.save(mapper.writeValueAsString(fileList));
             return new RetrievalResult(
                     evidenceId,
@@ -304,19 +357,18 @@ public class RetrievalTools {
             //4. 构建返回内容：包含主题聚类节点信息 + 文档内容
             StringBuilder retrievalInfoSb = new StringBuilder();
             retrievalInfoSb.append("【匹配的主题聚类节点】\n");
-            for (int i = 0; i < Math.min(clusterList.size(), 5); i++) {
+            for (int i = 0; i < Math.min(clusterList.size(), topK); i++) {
                 DoCluster cluster = clusterList.get(i);
                 retrievalInfoSb.append("- 聚类名：").append(cluster.getClusterName())
                         .append("，描述：").append(cluster.getDescription() != null ? cluster.getDescription() : "无")
                         .append("\n");
             }
             retrievalInfoSb.append("\n【相关文档内容】\n");
-            for (int i = 0; i < topicRelatedFileList.size(); i++) {
-                DoFile doFile = topicRelatedFileList.get(i);
-                retrievalInfoSb.append("相关文档").append(i + 1).append("：\n")
-                        .append("文档名：").append(doFile.getFileName()).append("\n")
-                        .append("文档内容：").append(doFile.getContent()).append("\n\n");
-            }
+            // 聚类节点段体积固定且较小，文档段使用剩余预算装填，保证整体不超过 MAX_CONTENT_TO_LLM
+            int docBudget = Math.max(MAX_CONTENT_TO_LLM - retrievalInfoSb.length() - 20, MAX_CONTENT_TO_LLM / 2);
+            EvidencePacker.Packed packed = EvidencePacker.packFiles(topicRelatedFileList, docBudget);
+            retrievalInfoSb.append(packed.text());
+            log.info("工具[searchFileByTopic]装填结果：{}", packed.countLine());
             String summary = "智能体使用[searchFileByTopic]工具，以[" + relatedTopics + "]为话题，" + "匹配到聚类节点: " +
                     clusterList.stream()
                             .map(DoCluster::getClusterName)
@@ -359,23 +411,25 @@ public class RetrievalTools {
             工具功能：
             1. 将实体名称通过向量匹配定位到知识图谱中的实体节点
             2. 返回匹配到的实体节点属性摘要
-            3. 返回该实体在知识图谱中最多10条关联三元组，格式为：(实体名) -[关系类型]-> (邻居名)
+            3. 返回该实体在知识图谱中最多10条关联三元组，格式为：(实体名) -[关系描述]- (另一端实体名)
 
             三元组格式说明：
-            每条三元组描述实体与邻居之间的关系，例如：
-            (张三) -[属于]-> (计算机学院)
-            (计算机学院) -[参与项目]-> (涉密项目A)
+            每条三元组描述实体与另一端实体之间的关联。关系描述是一句完整的自然语言说明，
+            主客体已包含在描述本身，不要把展示顺序理解为方向；判断语义只看描述文字。
+            例如：
+            (安稳处) -[安稳处发布了关于限制外卖送餐车辆进入小营校区的通知]- (关于限制外卖送餐车辆进入小营校区的通知)
+            (2016年1月3日起外卖车辆限制措施) -[2016年1月3日起外卖车辆限制措施发生在小营校区]- (小营校区)
 
             多跳推理策略：
             - 阅读返回的三元组列表，理解实体有哪些关联关系
-            - 根据问题语义，找到最相关的三元组，提取其中的邻居实体名
-            - 用邻居实体名再次调用本工具，获取邻居的三元组，继续推理
+            - 根据问题语义，找到最相关的三元组，提取其中的另一端实体名
+            - 用该名称再次调用本工具，获取它的三元组，继续推理
             - 可重复此步骤，逐步扩展直到获取足够信息回答多跳问题
 
             调用时机：
             - 多跳推理问题定位起始实体
             - 需要查看实体有哪些关系关联
-            - 拿到邻居实体名后，继续用邻居名扩展查询
+            - 拿到另一端实体名后，继续用该名称扩展查询
 
             参数说明：
             names：填写问题分析智能体提取的关键词（实体名称列表）
@@ -417,7 +471,7 @@ public class RetrievalTools {
 
             // 构建实体属性摘要（只展示内容实体）
             StringBuilder entitySummary = new StringBuilder();
-            for (int i = 0; i < Math.min(matchedEntities.size(), 5); i++) {
+            for (int i = 0; i < Math.min(matchedEntities.size(), topK); i++) {
                 Map<String, Object> entity = matchedEntities.get(i);
                 String name = String.valueOf(entity.getOrDefault("name", entity.getOrDefault("entityName", "未知")));
                 String labels = String.valueOf(entity.getOrDefault("labels", entity.getOrDefault("entityType", "")));
@@ -428,6 +482,8 @@ public class RetrievalTools {
             }
 
             // 构建三元组描述（内容实体优先，同组内按热度降序）
+            // 图谱关系不携带方向语义，关系描述本身是完整的自然语言说明（含主客体），
+            // 因此渲染为无箭头形式，避免展示顺序被误解为方向
             StringBuilder tripleList = new StringBuilder();
             if (triples.isEmpty()) {
                 tripleList.append("该实体在知识图谱中无关联关系。\n");
@@ -435,14 +491,14 @@ public class RetrievalTools {
                 tripleList.append("共").append(triples.size()).append("条三元组（内容实体优先，按热度降序）：\n");
                 for (int i = 0; i < triples.size(); i++) {
                     Map<String, Object> t = triples.get(i);
-                    String srcName = String.valueOf(t.getOrDefault("sourceName", "?"));
-                    String relType = String.valueOf(t.getOrDefault("relationType", "?"));
-                    String tgtName = String.valueOf(t.getOrDefault("targetName", "?"));
-                    String tgtLabels = String.valueOf(t.getOrDefault("targetLabels", ""));
-                    String tgtId = String.valueOf(t.getOrDefault("targetId", ""));
+                    String anchorName = String.valueOf(t.getOrDefault("sourceName", "?"));
+                    String relDesc = String.valueOf(t.getOrDefault("relationType", "?"));
+                    String peerName = String.valueOf(t.getOrDefault("targetName", "?"));
+                    String peerLabels = String.valueOf(t.getOrDefault("targetLabels", ""));
+                    String peerId = String.valueOf(t.getOrDefault("targetId", ""));
                     Object degree = t.getOrDefault("neighborDegree", "?");
-                    tripleList.append(String.format("%d. (%s) -[%s]-> (%s) [标签=%s, ID=%s, 出度=%s]\n",
-                            i + 1, srcName, relType, tgtName, tgtLabels, tgtId, degree));
+                    tripleList.append(String.format("%d. (%s) -[%s]- (%s) [标签=%s, ID=%s, 出度=%s]\n",
+                            i + 1, anchorName, relDesc, peerName, peerLabels, peerId, degree));
                 }
             }
 
@@ -452,7 +508,7 @@ public class RetrievalTools {
             retrievalInfoSb.append(entitySummary);
             retrievalInfoSb.append("\n【关联三元组】\n");
             retrievalInfoSb.append(tripleList);
-            retrievalInfoSb.append("\n提示：如需继续多跳推理，请提取三元组中邻居的实体名，再次调用本工具。");
+            retrievalInfoSb.append("\n提示：如需继续多跳推理，请提取三元组中另一端实体的名称，再次调用本工具。");
 
             String summary = "智能体使用[getEntityTriples]工具，以[" + names + "]为查询，" +
                     "匹配到实体" + matchedEntities.size() + "个，" +

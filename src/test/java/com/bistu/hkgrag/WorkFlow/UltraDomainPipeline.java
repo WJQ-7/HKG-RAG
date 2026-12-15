@@ -287,7 +287,7 @@ public class UltraDomainPipeline {
     public void stage3_Evaluation(String domain) throws Exception {
         String domainDir = BASE_DIR + domain + "/";
         String resultDomainDir = RESULT_DIR + domain + "/";
-        String qaInputPath = domainDir + "qa.jsonl";
+        String qaInputPath = domainDir + "Agri_QA.jsonl";
 
         log.info("╔══════════════════════════════════════════════════════════════╗");
         log.info("║  UltraDomain [{}] 阶段3: 评估 (NaiveRAG + HKG-RAG)       ║", domain);

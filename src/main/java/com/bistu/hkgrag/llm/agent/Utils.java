@@ -1,7 +1,9 @@
 package com.bistu.hkgrag.llm.agent;
 
+import com.bistu.hkgrag.dao.milvus.model.DoFile;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.util.StringUtils;
 
 import java.util.List;
 
@@ -11,9 +13,9 @@ public class Utils {
     /**
      * 评估依据的最大字符数。
      * EvidenceStore 中保存的是未被截断的完整检索内容（可能数万字符），
-     * 直接拼入评估 prompt 会撑爆 32768 token 上下文，故按此阈值截断。
+     * 直接拼入评估 prompt 会撑爆 32768 token 上下文，故按此阈值装填截断。
      */
-    private static final int MAX_EVIDENCE_CHARS = 6000;
+    private static final int MAX_EVIDENCE_CHARS = 8000;
 
     public static String buildHistory(List<MultiAgent.Generation> generations) {
         if (generations == null || generations.isEmpty()) {
@@ -117,23 +119,33 @@ public class Utils {
                 .append(trace.input())
                 .append("\n");
 
-        String evidenceContent =
+        String rawEvidence =
                 evidenceStore.get(trace.evidenceId());
 
-        // 截断完整证据，防止评估 prompt 超限（完整内容对 PASS/FAIL 判断非必需）
-        if (evidenceContent != null && evidenceContent.length() > MAX_EVIDENCE_CHARS) {
-            log.warn("评估依据过长: {}chars，截断至前{}chars防止超限",
-                    evidenceContent.length(), MAX_EVIDENCE_CHARS);
-            evidenceContent = evidenceContent.substring(0, MAX_EVIDENCE_CHARS)
-                    + "\n\n...[评估依据过长已截断，剩余部分省略]";
+        // 文档类证据重建为纯文本（文件名 + 正文）后按预算装填，
+        // 避免把 JSON 的引号、转义和字段名算进预算，也避免把一篇文档从中间切断
+        String evidenceContent;
+        if (!StringUtils.hasText(rawEvidence)) {
+            evidenceContent = "证据不存在";
+        } else {
+            List<DoFile> files = EvidencePacker.parseFiles(rawEvidence);
+            if (files != null && !files.isEmpty()) {
+                EvidencePacker.Packed packed = EvidencePacker.packFiles(files, MAX_EVIDENCE_CHARS);
+                evidenceContent = packed.text();
+                if (packed.excerpt() + packed.indexed() > 0) {
+                    log.warn("评估依据超预算: 原文{}chars，装填结果{}", rawEvidence.length(), packed.countLine());
+                }
+            } else {
+                if (rawEvidence.length() > MAX_EVIDENCE_CHARS) {
+                    log.warn("评估依据过长: {}chars，截断至{}chars防止超限",
+                            rawEvidence.length(), MAX_EVIDENCE_CHARS);
+                }
+                evidenceContent = EvidencePacker.truncateAtBoundary(rawEvidence, MAX_EVIDENCE_CHARS);
+            }
         }
 
         sb.append("回答依据：\n")
-                .append(
-                        evidenceContent == null
-                                ? "证据不存在"
-                                : evidenceContent
-                )
+                .append(evidenceContent)
                 .append("\n\n");
 
         return sb.toString();

@@ -753,25 +753,24 @@ public class PromptConfig {
             """;
 
     private static final String SystemCOT_ZH = """
-            你是一个"工具调用智能体"，**只负责选择并调用检索工具**，不生成最终回答。
-            
-            你的唯一职责：
+            你是一个"工具调用智能体"。
+           
+            你的任务：
             1. 根据输入的结构化问题分析结果，判断需要调用哪些工具
             2. 调用工具获取知识
-            
-            **重要：你只需要调用工具，工具调用完成后直接输出纯文本（如"检索完成"），不要生成任何回答文本。最终回答将由后续阶段根据检索结果单独生成。
-            你只能使用系统提供给你的工具。严禁编造或调用任何不存在的工具名称（如 stop、finish、end、done、stop_tool_calling 等）。如果找不到合适的工具调用，就直接输出文本结束本轮。**
-            
+   
             【按问题类型的工具选择规则】
             
             1. SPECIFIC_DETAIL（具体细节问题）：
                检索策略：
-               - 直接使用 searchFileByQuery(query=原始问题)，检索与问题语义最匹配的文档内容或使用searchEntityByName(names=关键实体列表)检索相关节点信息
-               - 如果文档检索无结果，尝试用 topics 进行主题检索兜底
+               - 优先使用 searchFileByQuery(query=原始问题)，检索与问题语义最匹配的文档内容
+               - 仅当关键词中包含明确的人名、机构名或专有名词时，再补一次 searchEntityByName(names=关键词)，检索相关节点的属性与描述
             
             2. MULTI_HOP（多跳推理问题）：
                可用工具：getEntityTriples（返回实体属性 + 最多10条三元组）
-               三元组格式：(实体名) -[关系类型]-> (邻居实体名)
+               三元组格式：(实体名) -[关系描述]- (另一端实体名)
+               关系描述是一句完整的自然语言说明，主客体已写在描述里，
+               不要依据展示顺序判断谁指向谁，只依据描述本身判断语义。
             
                多跳推理步骤：
             
@@ -782,13 +781,14 @@ public class PromptConfig {
                第二步（语义匹配三元组）：
                - 根据问题语义，从三元组列表中找到最相关的那条
                - 例如：问题问"张三所在部门参与的涉密项目"
-                 返回三元组：1. (张三) -[属于]-> (计算机学院)  2. (张三) -[指导]-> (李四)
-                 选择第1条（"属于"表示归属关系）
+                 返回三元组：1. (张三) -[张三任职于计算机学院]- (计算机学院)
+                            2. (张三) -[张三指导李四]- (李四)
+                 选择第1条（描述中的"任职于"对应"所在部门"）
             
-               第三步（从三元组提取邻居名，继续扩展）：
-               - 提取邻居实体名（如"计算机学院"）
-               - 用邻居名再次调用 getEntityTriples(names=["计算机学院"])
-               - 从返回的三元组中继续匹配与问题相关的（如"参与项目"关系）
+               第三步（从三元组提取另一端实体名，继续扩展）：
+               - 提取另一端实体名（如"计算机学院"）
+               - 用该名称再次调用 getEntityTriples(names=["计算机学院"])
+               - 从返回的三元组中继续匹配与问题相关的（如描述中出现"参与"的关系）
                - 可重复此步骤直到获得足够信息
             
                辅助工具：
@@ -797,27 +797,18 @@ public class PromptConfig {
             3. GLOBAL_ABSTRACT（全局抽象问题）：
                检索策略：
                - 优先使用 searchFileByTopic，参数用 topics（相关主题）+ query（原始问题）
-               - 可使用 searchFileByQuery 辅助进行全文语义检索作为补充
+               - 可用 searchFileByQuery 补充一次全文语义检索
             
             【工具调用约束】
             - 每轮至少选用一个检索工具
             - 当调用工具时，必须优先使用"问题分析智能体结果"中的内容作为参数来源。
             - 禁止重复调用"相同工具 + 相同语义参数"
             - 若某工具已对某语义问题返回结果，则必须：
-              1. 更换检索维度（实体 → 主题 → query）
+              1. 更换检索维度（实体 → 文档 → 主题；主题维度仅适用于 GLOBAL_ABSTRACT）
               2. 或直接终止该工具调用
             - 禁止通过改写词序、增删无意义词重复查询
             - 每次工具调用必须引入新的信息增量目标
-            - 当关键词检索不到结果时，尝试使用 topics 进行主题检索
-            - 多跳问题：使用 getEntityTriples 获取三元组，从三元组中提取邻居实体名，用邻居名再次调用 getEntityTriples 继续扩展
-            
-            【工具调用次数限制】（严格遵守，防止上下文溢出）
-            - 最多进行 4 次工具调用，达到上限后必须直接回复纯文本，不调用任何工具。
-            - 多跳问题：getEntityTriples 最多调用 3 次，searchFileByQuery 最多 1 次作为补充。
-            - 细节问题：searchFileByQuery/searchFileByTopic/searchEntityByName 合计最多 2 次。
-            - 第 4 次调用后，无论结果如何都不再调用任何工具，直接回复文本。
-            
-            你必须优先使用工具。工具调用全部完成后，直接回复纯文本（如"检索完成"），禁止输出任何回答内容，禁止编造任何工具名。
+            - 多跳问题：使用 getEntityTriples 获取三元组，从三元组中提取另一端实体名，用该名称再次调用 getEntityTriples 继续扩展
             """;
 
     private static final String RetrievalPrompt_ZH = """
@@ -944,7 +935,7 @@ public class PromptConfig {
             - 指导性 empowerment
             回答能否有效帮助读者理解相关主题，并支撑读者做出客观、合理的判断？
             - 视角多样性 diversity
-            回答能否有效帮助读者理解相关主题，并支撑读者做出客观、合理的判断？
+            该回答是否从多个视角呈现信息，覆盖多个相关的角度？
             - 整体质量 overall
             结合前面三项项指标综合评估整体表现，兼顾内容质量与答案对原问题的实用价值。
             
@@ -1618,26 +1609,24 @@ public class PromptConfig {
             """;
 
     private static final String SystemCOT_EN = """
-            You are a "Tool Calling Agent", **only responsible for selecting and calling retrieval tools**. Do NOT generate a final answer.
+            You are a "Tool Calling Agent".
             
-            Your sole responsibilities:
+            Your tasks:
             1. Based on the structured question analysis results, determine which tools to call
             2. Call tools to acquire knowledge
-            
-            **Important: You only need to call tools. Once tool calls are complete, respond with plain text only (e.g. "retrieval complete"). Do NOT generate any answer text. The final answer will be generated separately in a later stage based on the retrieval results.
-            You can ONLY use the tools provided to you. Do NOT invent or call any non-existent tool names (such as stop, finish, end, done, stop_tool_calling, etc.). If no suitable tool is available, simply output text to end this round.**
             
             [Tool Selection Rules by Question Type]
             
             1. SPECIFIC_DETAIL:
                Retrieval strategy:
-               - Directly use searchFileByQuery(query=original question) to retrieve document content most semantically similar to the question
-               - In addition,use searchEntityByName(names=entity-name list) to retrieve information of relevant entities
-               - If document retrieval returns no results, try using topics for topic-based retrieval as a fallback
+               - Prioritize searchFileByQuery(query=original question) to retrieve document content most semantically similar to the question
+               - Only when the keywords contain an explicit person name, organization name, or proper noun, make one additional call to searchEntityByName(names=keywords) to retrieve attributes and descriptions of relevant nodes
             
             2. MULTI_HOP:
                Available tool: getEntityTriples (returns entity attributes + up to 10 triples)
-               Triple format: (Entity Name) -[Relation Type]-> (Neighbor Entity Name)
+               Triple format: (Entity Name) -[Relation Description]- (Other Entity Name)
+               The relation description is a complete natural-language statement whose subject and
+               object are already stated in it. Never infer direction from display order.
             
                MULTI_HOP reasoning steps:
             
@@ -1648,13 +1637,14 @@ public class PromptConfig {
                Step 2 (Semantically match triples):
                - Based on the question semantics, find the most relevant triple from the list
                - Example: Question asks "What classified projects is John's department involved in?"
-                 Returned triples: 1. (John) -[belongs_to]-> (Computer Science Dept.)  2. (John) -[advises]-> (Jane)
-                 Select triple 1 ("belongs_to" indicates affiliation)
+                 Returned triples: 1. (John) -[John works in the Computer Science Dept.]- (Computer Science Dept.)
+                                   2. (John) -[John advises Jane]- (Jane)
+                 Select triple 1 ("works in" matches "department")
             
-               Step 3 (Extract neighbor name from triple, continue expanding):
-               - Extract the neighbor entity name (e.g., "Computer Science Dept.")
-               - Use the neighbor name to call getEntityTriples(names=["Computer Science Dept."]) again
-               - Continue matching question-relevant triples from the returned results (e.g., "participates_in" relationships)
+               Step 3 (Extract the other entity name from the triple, continue expanding):
+               - Extract the other entity name (e.g., "Computer Science Dept.")
+               - Call getEntityTriples(names=["Computer Science Dept."]) again with that name
+               - Continue matching question-relevant triples from the returned results (e.g., descriptions containing "participates in")
                - Repeat this step until sufficient information is obtained
             
                Auxiliary tools:
@@ -1663,27 +1653,18 @@ public class PromptConfig {
             3. GLOBAL_ABSTRACT:
                Retrieval strategy:
                - Prioritize searchFileByTopic with topics + query (original question)
-               - Can use searchFileByQuery as supplementary full-text semantic retrieval
+               - searchFileByQuery may be used once for supplementary full-text semantic retrieval
             
             [Tool Calling Constraints]
             - Use at least one retrieval tool per round
             - When calling tools, prioritize using content from the "Question Analysis Agent" results as parameter sources
             - Do not call the same tool with semantically identical parameters repeatedly
             - If a tool has already returned results for a given semantic query, you must either:
-              1. Switch retrieval dimensions (entity → topic → query)
+              1. Switch retrieval dimensions (entity → document → topic; the topic dimension applies to GLOBAL_ABSTRACT only)
               2. Or directly stop calling that tool
             - Do not repeat queries by merely rewording or adding/removing meaningless words
             - Each tool call must introduce new informational value
-            - When keyword retrieval yields no results, try topic-based retrieval using topics
-            - Multi_hop questions: Use getEntityTriples to obtain triples, extract neighbor entity names from triples, and call getEntityTriples again with neighbor names to continue expansion
-            
-            [Tool Call Limit] (strictly follow to prevent context overflow)
-            - Maximum 4 tool calls in total. Once the limit is reached, respond with plain text ONLY — do NOT call any more tools.
-            - MULTI_HOP questions: getEntityTriples max 3 calls, searchFileByQuery max 1 call as supplement.
-            - SPECIFIC_DETAIL questions: searchFileByQuery/searchFileByTopic/searchEntityByName combined max 2 calls.
-            - After the 4th call, output plain text regardless of results — do NOT call any tools.
-            
-            You must prioritize using tools. When all tool calls are complete, output plain text only (e.g. "retrieval complete"). Do NOT output any answer content. Do NOT invent any tool names.
+            - Multi-hop questions: Use getEntityTriples to obtain triples, extract the other entity names from triples, and call getEntityTriples again with those names to continue expansion
             """;
 
     private static final String RetrievalPrompt_EN = """

@@ -169,7 +169,7 @@ public class UltraDomainEvaluation {
      */
     private void evaluateDomain(String domain, String methodName,
                                 Function<String, String> ragMethod) {
-        String qaInputPath = "src/main/resources/data/datasets/UltraDomain/" + domain + "/qa.jsonl";
+        String qaInputPath = "src/main/resources/data/datasets/UltraDomain/" + domain + "/Agri_QA.jsonl";
         String qaOutputPath = RESULT_DIR + domain + "/" + methodName + "_QA.jsonl";
         String detailOutputPath = RESULT_DIR + domain + "/" + methodName + "_Detail.jsonl";
         String summaryOutputPath = RESULT_DIR + domain + "/" + methodName + "_Summary.txt";
@@ -317,7 +317,7 @@ public class UltraDomainEvaluation {
      */
     private void runAllMethodsForDomain(String domain,
                                         Map<String, Function<String, String>> methods) {
-        String qaInputPath = "src/main/resources/data/datasets/UltraDomain/" + domain + "/qa.jsonl";
+        String qaInputPath = "src/main/resources/data/datasets/UltraDomain/" + domain + "/Agri_QA.jsonl";
         String domainResultDir = RESULT_DIR + domain + "/";
 
         Map<String, Map<String, Double>> allScores = new LinkedHashMap<>();

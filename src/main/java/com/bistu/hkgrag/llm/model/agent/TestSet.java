@@ -31,6 +31,10 @@ public class TestSet {
      * 原文依据
      */
     public String according;
+    /**
+     * 来源数据集（分层抽样的层名，如 BISTU/agriculture/cs/legal/mix）
+     */
+    public String source;
 
 
     public enum Type {

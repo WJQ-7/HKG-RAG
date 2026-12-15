@@ -1,5 +1,7 @@
 package com.bistu.hkgrag.config;
 
+import com.bistu.hkgrag.llm.config.TokenUsageTracker;
+import io.micrometer.observation.ObservationRegistry;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.document.MetadataMode;
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -132,9 +134,14 @@ public class AIConfig {
                 .temperature(qwenTemperature)
                 .build();
 
+        // 注册 token 统计 observation handler（默认关闭，仅评估线程 start() 后生效）
+        ObservationRegistry tokenRegistry = ObservationRegistry.create();
+        tokenRegistry.observationConfig().observationHandler(new TokenUsageTracker());
+
         OpenAiChatModel qwenModel = OpenAiChatModel.builder()
                 .openAiApi(api)
                 .defaultOptions(options)
+                .observationRegistry(tokenRegistry)
                 .build();
 
         return ChatClient.builder(qwenModel).build();

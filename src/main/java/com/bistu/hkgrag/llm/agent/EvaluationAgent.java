@@ -57,7 +57,13 @@ public class EvaluationAgent {
          * 结构化诊断信息，指导问题分析智能体下一轮调整策略
          */
         public enum ProblemType {
-            WRONG_RELATION_PATH, INSUFFICIENT_EXPANSION, WRONG_TOPICS, NEED_QUESTION_REWRITE, WRONG_QUERY_TYPE
+            /** 检索结果中不含回答所需信息（SPECIFIC_DETAIL 的典型失败） */
+            INSUFFICIENT_EVIDENCE,
+            WRONG_RELATION_PATH,
+            INSUFFICIENT_EXPANSION,
+            WRONG_TOPICS,
+            NEED_QUESTION_REWRITE,
+            WRONG_QUERY_TYPE
         }
 
         @Schema(description = "失败诊断信息")
@@ -90,13 +96,14 @@ public class EvaluationAgent {
     public EvaluationResult evaluate(String question, QuestionAnalysisAgent.RetrievalPlanResponse plan, RetrievalAgent.AnswerResult answerResult) {
         String evidence=Utils.buildEvidence(answerResult,evidenceStore);
         String AnswerEvaluate_Prompt=String.format(promptConfig.agentEvaluation(),question,plan.toString(),answerResult.finalAnswer(),evidence);
+
         ChatOptions options = OpenAiChatOptions.builder()
                 .responseFormat(
                         ResponseFormat.builder()
                                 .type(ResponseFormat.Type.JSON_OBJECT)
                                 .build()
                 )
-                .temperature(0.1)
+                .temperature(0.0)
                 .build();
         EvaluationResult evaluationResult=chatClient.prompt()
                 .user(AnswerEvaluate_Prompt)

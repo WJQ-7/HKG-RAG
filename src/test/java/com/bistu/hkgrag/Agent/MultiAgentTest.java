@@ -30,7 +30,7 @@ public class MultiAgentTest {
     @Test
     public void testMultiAgent() {
 //        如何申请东方睿嬴（北京）软件技术有限公司”实习生职位以及联系方式是什么
-        String question = "How can market farmers extend their growing season?";
+        String question = "教职工实物与物品发放类通知涉及哪些安排？";
         String finalAnswer=testMultiAgent.testMultiAgent(question);
         System.out.println(finalAnswer);
         Assertions.assertNotNull(finalAnswer);
