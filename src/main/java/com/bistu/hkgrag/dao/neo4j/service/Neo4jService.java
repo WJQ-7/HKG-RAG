@@ -230,11 +230,20 @@ public class Neo4jService {
      * @return 三元组列表（去重，内容实体优先）
      */
     public List<Map<String, Object>> findTriplesByEntityIds(List<String> entityIds, int limit) {
+        return queryTriples(entityIds, limit, "", "");
+    }
+
+    /** 仅消融实验使用稳定的同分排序。扁平视图的锚点、邻居及邻居度数均限于内容实体。 */
+    public List<Map<String, Object>> findTriplesByEntityIds(List<String> entityIds, int limit, boolean flat) {
+        return queryTriples(entityIds, limit, flat ? ":内容实体" : "", ", sourceId, relationType, targetId");
+    }
+
+    private List<Map<String, Object>> queryTriples(List<String> entityIds, int limit, String label, String tieBreak) {
         if (entityIds == null || entityIds.isEmpty()) {
             return new ArrayList<>();
         }
         String cypher = """
-                MATCH (n)-[r]-(neighbor)
+                MATCH (n%1$s)-[r]-(neighbor%1$s)
                 WHERE n.entityId IN $ids
                 WITH n.entityId AS sourceId,
                      n.entityName AS sourceName,
@@ -244,15 +253,15 @@ public class Neo4jService {
                      neighbor.entityName AS targetName,
                      labels(neighbor) AS targetLabels,
                      CASE WHEN '内容实体' IN labels(neighbor) THEN 1 ELSE 0 END AS isContentEntity,
-                     size([(neighbor)-[]-() | 1]) AS neighborDegree
+                     size([(neighbor)-[]-(%1$s) | 1]) AS neighborDegree
                 RETURN sourceName, sourceLabels, sourceId,
                        relationType,
                        targetName, targetLabels, targetId,
                        max(neighborDegree) AS neighborDegree,
                        max(isContentEntity) AS isContentEntity
-                ORDER BY isContentEntity DESC, neighborDegree DESC
+                ORDER BY isContentEntity DESC, neighborDegree DESC%2$s
                 LIMIT $limit
-                """;
+                """.formatted(label, tieBreak);
         return neo4jClient.query(cypher)
                 .bind(entityIds).to("ids")
                 .bind(limit).to("limit")

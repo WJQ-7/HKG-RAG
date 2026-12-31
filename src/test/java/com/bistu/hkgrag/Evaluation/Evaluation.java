@@ -1,7 +1,9 @@
 package com.bistu.hkgrag.Evaluation;
 
+import com.bistu.hkgrag.config.PromptConfig;
 import com.bistu.hkgrag.llm.agent.MultiAgent;
 import com.bistu.hkgrag.llm.agent.TestAgent;
+import com.bistu.hkgrag.llm.config.TokenUsageTracker;
 import com.bistu.hkgrag.llm.evaluation.AssessService;
 import com.bistu.hkgrag.llm.evaluation.EvaluationUtils;
 import com.bistu.hkgrag.llm.evaluation.Evaluator;
@@ -10,6 +12,8 @@ import com.bistu.hkgrag.llm.model.agent.EvalRecord;
 import com.bistu.hkgrag.llm.model.agent.TestSet;
 import com.bistu.hkgrag.llm.service.BaseLineService;
 import com.bistu.hkgrag.preprocess.utils.TextUtils;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -22,6 +26,11 @@ import java.io.BufferedWriter;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -34,6 +43,7 @@ public class Evaluation {
     private final BaseLineService baseLineService;
     private final AssessService assessService;
     private final TestAgent testAgent;
+    @Autowired private PromptConfig promptConfig;
 
     public Evaluation(@Autowired MultiAgent multiAgent,
                       @Autowired BaseLineService baseLineService,
@@ -539,29 +549,79 @@ public class Evaluation {
 
     @Test
     @Order(1)
-    public void NaiveRAGQA() {
-        String inputPath = "src/main/resources/data/datasets/BISTU-OfficeQA/rebuild_bistu.jsonl";
-        String outputPath = "src/main/resources/data/datasets/BISTU-OfficeQA/NaiveRAG_QA.jsonl";
-        try {
-            List<TestSet> testSetList = TextUtils.readJsonlToList(inputPath, TestSet.class);
-            List<EvalRecord> records = new ArrayList<>();
-            log.info("待测试{}个问题", testSetList.size());
-            for (int i = 0; i < testSetList.size(); i++) {
-                TestSet t = testSetList.get(i);
-                 String pred = baseLineService.naiveRAG(t.getQuestion()).getAnswer();
-                EvalRecord record = new EvalRecord();
+    public void NaiveRAGQA() throws IOException {
+        Path input = Path.of("src/main/resources/data/datasets/BISTU-OfficeQA/rebuild_bistu.jsonl");
+        runNaiveRAG(input, baseLineService);
+    }
+
+    static Path runNaiveRAG(Path input, BaseLineService service) throws IOException {
+        var mapper = new ObjectMapper();
+        var questions = new ArrayList<TestSet>();
+        for (String line : Files.readAllLines(input)) {
+            if (!line.isBlank()) questions.add(mapper.readValue(line, TestSet.class));
+        }
+        Assertions.assertFalse(questions.isEmpty(), "题集为空：" + input);
+
+        String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"));
+        Path dir = Files.createDirectory(input.resolveSibling("NaiveRAG-" + timestamp));
+        log.info("NaiveRAG 共 {} 题，输出目录 {}", questions.size(), dir.toAbsolutePath());
+        var calls = new LongSummaryStatistics();
+        var prompt = new LongSummaryStatistics();
+        var completion = new LongSummaryStatistics();
+        var total = new LongSummaryStatistics();
+        var time = new LongSummaryStatistics();
+        try (var writer = Files.newBufferedWriter(dir.resolve("NaiveRAG_QA.jsonl"))) {
+            for (int i = 0; i < questions.size(); i++) {
+                TestSet t = questions.get(i);
+                String label = "NaiveRAG 第 " + (i + 1) + " 题";
+                var record = new EvalRecord();
                 record.setFileId(t.getFileId());
                 record.setType(t.getType());
                 record.setQuestion(t.getQuestion());
-                record.setPredAnswer(pred);
                 record.setGoldAnswer(t.getAnswer());
-                records.add(record);
-                log.info("处理进度：{}/{}", i + 1, testSetList.size());
+
+                // 与 HKG-RAG 一致，仅统计生成模型的调用和 usage，耗时包括向量检索。
+                TokenUsageTracker.start();
+                try {
+                    long start = System.nanoTime();
+                    var result = service.naiveRAG(t.getQuestion());
+                    record.setTotalTimeMs(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+                    var usage = TokenUsageTracker.snapshot();
+                    Assertions.assertNotNull(result, label + " 调用失败");
+                    Assertions.assertFalse(str(result.getAnswer()).isBlank(), label + " 答案为空");
+                    Assertions.assertTrue(usage.llmCalls() > 0 && usage.promptTokens() > 0
+                                    && usage.completionTokens() > 0
+                                    && usage.totalTokens() == usage.promptTokens() + usage.completionTokens(),
+                            label + " 模型用量缺失或不一致：" + usage);
+                    record.setPredAnswer(result.getAnswer());
+                    record.setLlmCalls(usage.llmCalls());
+                    record.setPromptTokens(usage.promptTokens());
+                    record.setCompletionTokens(usage.completionTokens());
+                    record.setTotalTokens(usage.totalTokens());
+                } finally {
+                    TokenUsageTracker.stop();
+                }
+
+                writer.write(mapper.writeValueAsString(record));
+                writer.newLine();
+                writer.flush();
+                calls.accept(record.llmCalls);
+                prompt.accept(record.promptTokens);
+                completion.accept(record.completionTokens);
+                total.accept(record.totalTokens);
+                time.accept(record.totalTimeMs);
+                log.info("NaiveRAG {}/{} 耗时={}ms LLM调用={} tokens={} (in {}/out {})",
+                        i + 1, questions.size(), record.totalTimeMs, record.llmCalls,
+                        record.totalTokens, record.promptTokens, record.completionTokens);
             }
-            TextUtils.writeJsonl(outputPath, records);
-        } catch (Exception e) {
-            log.error("数据集测试失败: {}", e.getMessage(), e);
         }
+        var summary = Map.of("questions", questions.size(), "llmCalls", calls, "promptTokens", prompt,
+                "completionTokens", completion, "totalTokens", total, "totalTimeMs", time);
+        mapper.writerWithDefaultPrettyPrinter().writeValue(dir.resolve("NaiveRAG_usage.json").toFile(), summary);
+        log.info("NaiveRAG 完成 {} 题，LLM调用={}（题均 {}），tokens={}（题均 {}，输入 {}，输出 {}），目录 {}",
+                questions.size(), calls.getSum(), calls.getAverage(), total.getSum(), total.getAverage(),
+                prompt.getSum(), completion.getSum(), dir.toAbsolutePath());
+        return dir;
     }
 
     /**
@@ -571,8 +631,8 @@ public class Evaluation {
     @Test
     @Order(2)
     public void testSet() {
-        String inputPath = "src/main/resources/data/datasets/BISTU-OfficeQA/rebuild_bistu.jsonl";
-        String outputPath = "src/main/resources/data/datasets/BISTU-OfficeQA/HKGRAG_v2_QA.jsonl";
+        String inputPath = "src/main/resources/data/datasets/UltraDomain/mix/Mix_QA.jsonl";
+        String outputPath = "src/main/resources/data/datasets/BISTU-OfficeQA/HKGRAG_mix_QA.jsonl";
         try {
             List<TestSet> testSetList = TextUtils.readJsonlToList(inputPath, TestSet.class);
             List<EvalRecord> records = new ArrayList<>();
@@ -678,15 +738,59 @@ public class Evaluation {
         }
     }
 
-    /**
-     * 使用 LLM 外部评估模型批量评估四种 RAG 方法，输出详细文
-     */
+    /** 四组全部校验后才发出首个评分请求，校验通过的记录直接用于评分。 */
+    private static Map<String, List<EvalRecord>> mixAssessInputs(Path dir, String[] methods) throws IOException {
+        var mapper = new ObjectMapper();
+        var source = Files.readAllLines(dir.getParent().resolve("Mix_QA.jsonl"));
+        Assertions.assertEquals(130, source.size(), "Mix_QA.jsonl 题数不符");
+        var gold = new ArrayList<TestSet>();
+        for (String line : source) {
+            gold.add(toTestSet(mapper.readValue(line, new TypeReference<Map<String, Object>>() {})));
+        }
+        var inputs = new LinkedHashMap<String, List<EvalRecord>>();
+        for (String method : methods) {
+            var path = dir.resolve(method + "_QA.jsonl");
+            var lines = Files.readAllLines(path);
+            Assertions.assertEquals(gold.size(), lines.size(), path + " 题数不符");
+            var records = new ArrayList<EvalRecord>();
+            for (int i = 0; i < lines.size(); i++) {
+                var actual = mapper.readValue(lines.get(i), EvalRecord.class);
+                var expected = gold.get(i);
+                String label = method + " 第 " + (i + 1) + " 题";
+                Assertions.assertEquals(expected.getQuestion(), actual.question, label + " 题目或顺序不符");
+                Assertions.assertEquals(expected.getFileId(), actual.fileId, label + " context_id 不符");
+                Assertions.assertEquals(expected.getAnswer(), actual.goldAnswer, label + " 标准答案不符");
+                Assertions.assertFalse(str(actual.predAnswer).isBlank(), label + " 缺少预测答案");
+                records.add(actual);
+            }
+            inputs.put(method, records);
+        }
+        return inputs;
+    }
+
+    private static void writeMixAssessment(Path path, List<?> records) throws IOException {
+        var mapper = new ObjectMapper();
+        var temp = Files.createTempFile(path.getParent(), "assess-", ".tmp");
+        try {
+            try (var writer = Files.newBufferedWriter(temp)) {
+                for (var record : records) {
+                    writer.write(mapper.writeValueAsString(record));
+                    writer.newLine();
+                }
+            }
+            Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
     @Test
     @Order(5)
     public void runAllLLMAssess() {
-        String inputDir="src/main/resources/data/datasets/Bistu353/";
-        String resultDir = "src/main/resources/data/datasets/Bistu353/";
-        String[] methods = {"NaiveRAG", "GraphRAG","LightRAG" ,"LeanRAG","HKGRAG"};
+        String inputDir="src/main/resources/data/datasets/BISTU-OfficeQA/";
+        String resultDir = "src/main/resources/data/datasets/BISTU-OfficeQA/";
+        String[] methods = {"HKGRAG_Initial"};
+ //       String[] methods = {"HKGRAG_Flat", "HKGRAG_Hierarchical","HKGRAG_Fixed" ,"HKGRAG_Adaptive"};
 //        String[] methods = {"NaiveRAG", "GraphRAG","LightRAG" ,"LeanRAG","HKGRAG"};
         int corePoolSize = 8;
         int maximumPoolSize = 20;
@@ -766,7 +870,7 @@ public class Evaluation {
             executor.shutdown();
 
             // 生成 LLM 评分对比表格
-           // writeLLMComparisonTable(allLLMScores, resultDir + "LLM_Comparison-1.txt");
+            // writeLLMComparisonTable(allLLMScores, resultDir + "LLM_Comparison-1.txt");
             log.info("========== 全部 LLM 评估完成，对比表格已生成 ==========");
 
         } catch (Exception e) {
